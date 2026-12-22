@@ -1,0 +1,129 @@
+"""1:1 pure-NumPy port of r2dreamer-main/envs/wrappers.py (no PyTorch dependency)."""
+
+import gymnasium as gym
+import numpy as np
+
+import tools
+
+
+class TimeLimit(gym.Wrapper):
+    def __init__(self, env, duration):
+        super().__init__(env)
+        self._duration = duration
+        self._step = None
+
+    def step(self, action):
+        assert self._step is not None, "Must reset environment."
+        obs, reward, done, info = self.env.step(action)
+        self._step += 1
+        if self._step >= self._duration:
+            done = True
+            if "discount" not in info:
+                info["discount"] = np.array(1.0).astype(np.float32)
+            self._step = None
+            obs["is_last"] = True
+        return obs, reward, done, info
+
+    def reset(self):
+        self._step = 0
+        return self.env.reset()
+
+
+class NormalizeActions(gym.Wrapper):
+    def __init__(self, env):
+        super().__init__(env)
+        self._mask = np.logical_and(np.isfinite(env.action_space.low), np.isfinite(env.action_space.high))
+        self._low = np.where(self._mask, env.action_space.low, -1)
+        self._high = np.where(self._mask, env.action_space.high, 1)
+        low = np.where(self._mask, -np.ones_like(self._low), self._low)
+        high = np.where(self._mask, np.ones_like(self._low), self._high)
+        self.action_space = gym.spaces.Box(low, high, dtype=np.float32)
+
+    def step(self, action):
+        original = (action + 1) / 2 * (self._high - self._low) + self._low
+        original = np.where(self._mask, original, action)
+        return self.env.step(original)
+
+
+class OneHotAction(gym.Wrapper):
+    def __init__(self, env):
+        assert isinstance(env.action_space, gym.spaces.Discrete)
+        super().__init__(env)
+        self._random = np.random.RandomState()
+        shape = (self.env.action_space.n,)
+        space = gym.spaces.Box(low=0, high=1, shape=shape, dtype=np.float32)
+        space.discrete = True
+        self.action_space = space
+
+    def step(self, action):
+        index = int(np.argmax(action))
+        reference = np.zeros_like(action)
+        reference[index] = 1
+        if not np.allclose(reference, action):
+            raise ValueError(f"Invalid one-hot action:\n{action}")
+        return self.env.step(index)
+
+    def reset(self):
+        return self.env.reset()
+
+    def _sample_action(self):
+        actions = self.env.action_space.n
+        index = self._random.randint(0, actions)
+        reference = np.zeros(actions, dtype=np.float32)
+        reference[index] = 1.0
+        return reference
+
+
+class MultiOneHotAction(gym.Wrapper):
+    """Pure-NumPy equivalent of r2dreamer-main/envs/wrappers.py:MultiOneHotAction."""
+
+    def __init__(self, env):
+        assert isinstance(env.action_space, gym.spaces.MultiDiscrete)
+        super().__init__(env)
+        self.index_low = np.asarray(getattr(self.action_space, "low", getattr(self.action_space, "start", 0)), dtype=np.int64)
+        space = gym.spaces.Box(low=0, high=1, shape=self.env.action_space.nvec, dtype=np.float32)
+        space.multi_discrete = True
+        self.action_space = space
+
+    def step(self, action1, action2, done):
+        return self.env.step(self.convert(action1), self.convert(action2), done)
+
+    def convert(self, action):
+        action = np.asarray(action)
+        now = 0
+        indexes = []
+        for dim in self.action_space.shape:
+            dim = int(dim)
+            indexes.append(np.argmax(action[:, now : now + dim], axis=-1, keepdims=True))
+            now += dim
+        return np.concatenate(indexes, axis=-1) + self.index_low
+
+
+class RewardObs(gym.Wrapper):
+    def __init__(self, env):
+        super().__init__(env)
+        spaces = dict(self.env.observation_space.spaces)
+        if "obs_reward" not in spaces:
+            spaces["obs_reward"] = gym.spaces.Box(-np.inf, np.inf, shape=(1,), dtype=np.float32)
+        self.observation_space = gym.spaces.Dict(spaces)
+
+    def step(self, action):
+        obs, reward, done, info = self.env.step(action)
+        if "obs_reward" not in obs:
+            obs["obs_reward"] = np.array([reward], dtype=np.float32)
+        return obs, reward, done, info
+
+    def reset(self):
+        obs = self.env.reset()
+        if "obs_reward" not in obs:
+            obs["obs_reward"] = np.array([0.0], dtype=np.float32)
+        return obs
+
+
+class Dtype(gym.Wrapper):
+    def step(self, action):
+        obs, rew, done, info = self.env.step(action)
+        return tools.convert(obs), np.float32(rew), done, info
+
+    def reset(self):
+        return tools.convert(self.env.reset())

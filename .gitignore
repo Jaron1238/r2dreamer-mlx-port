@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# macOS
+.DS_Store
+
+# Training artifacts / SSD replay buffer / checkpoints / logs
+runs/
+logdir/
+buffer/
+checkpoint/
+*.npy
+*.npz
+*.safetensors
+*.pt
+*.pth
+*.jsonl
+*.log
+
+# Local workspace / internal handoff / reference backup
+r2dreamer-main/
+_backup_4b/
+TASKS.md
+HANDOFF.md
+AGENTS.md
+bash.sh
+publish.sh
